@@ -2,11 +2,9 @@ import javax.swing.*;
 import javax.swing.border.*;
 import java.awt.*;
 import java.awt.event.*;
-import java.awt.AWTException;
-import java.awt.Robot;
-import java.awt.event.KeyEvent;
 import java.io.*;
-import java.util.Random;
+import java.util.*;
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class AutoTyper extends JFrame {
@@ -14,7 +12,14 @@ public class AutoTyper extends JFrame {
     private JTextField charDelayMinField;
     private JTextField charDelayMaxField;
     private JTextField initialDelayField;
+    private JTextField resumeDelayField;
     private JTextField repeatCountField;
+    
+    // MULTIPLE EVERY X CHARACTERS DELAY RULES
+    private JPanel charDelayRulesPanel;
+    private List<CharDelayRule> charDelayRules;
+    private JButton addCharDelayButton;
+    
     private JButton startButton;
     private JButton stopButton;
     private JButton saveButton;
@@ -26,10 +31,10 @@ public class AutoTyper extends JFrame {
     private JProgressBar progressBar;
     private JComboBox<String> delayUnitCombo;
     private JComboBox<String> initialDelayUnitCombo;
+    private JComboBox<String> resumeDelayUnitCombo;
     
     private volatile boolean isRunning = false;
     private Thread typingThread;
-    private Random random = new Random();
     
     // Hotkey constants
     private static final int START_HOTKEY = KeyEvent.VK_F6;
@@ -39,29 +44,43 @@ public class AutoTyper extends JFrame {
     private volatile boolean isPaused = false;
     private JButton pauseButton;
 
+    // Class to store character delay rules
+    private static class CharDelayRule {
+        int everyXChars;
+        int delayMs;
+        
+        CharDelayRule(int everyXChars, int delayMs) {
+            this.everyXChars = everyXChars;
+            this.delayMs = delayMs;
+        }
+    }
+
     public AutoTyper() {
-        setTitle("Auto Typer - FIXED LAYOUT");
+        setTitle("Auto Typer - EVERY X CHARACTERS");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLayout(new BorderLayout());
-        setSize(700, 800);
+        setSize(800, 950);
         setLocationRelativeTo(null);
-        setMinimumSize(new Dimension(650, 750));
+        setMinimumSize(new Dimension(750, 900));
 
-        // MAIN PANEL with BoxLayout for proper vertical stacking
+        // Initialize rules
+        charDelayRules = new ArrayList<>();
+
+        // MAIN PANEL with scrolling
         JPanel mainPanel = new JPanel();
         mainPanel.setLayout(new BoxLayout(mainPanel, BoxLayout.Y_AXIS));
         mainPanel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
         mainPanel.setBackground(Color.WHITE);
 
         // Title
-        JLabel titleLabel = new JLabel("AUTO TYPER", SwingConstants.CENTER);
-        titleLabel.setFont(new Font("Arial", Font.BOLD, 28));
+        JLabel titleLabel = new JLabel("AUTO TYPER - EVERY X CHARACTERS", SwingConstants.CENTER);
+        titleLabel.setFont(new Font("Arial", Font.BOLD, 22));
         titleLabel.setForeground(new Color(0, 102, 204));
         titleLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
         mainPanel.add(titleLabel);
         mainPanel.add(Box.createVerticalStrut(15));
 
-        // TEXT PANEL - FIXED SIZE
+        // TEXT PANEL
         JPanel textPanel = new JPanel(new BorderLayout());
         textPanel.setBorder(BorderFactory.createTitledBorder(
             BorderFactory.createLineBorder(Color.BLACK, 1),
@@ -70,127 +89,183 @@ public class AutoTyper extends JFrame {
             TitledBorder.TOP,
             new Font("Arial", Font.BOLD, 14)
         ));
-        textPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 200));
-        textPanel.setPreferredSize(new Dimension(650, 200));
+        textPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 150));
 
-        textArea = new JTextArea(8, 50);
+        textArea = new JTextArea(6, 50);
         textArea.setLineWrap(true);
         textArea.setWrapStyleWord(true);
         textArea.setFont(new Font("Monospaced", Font.PLAIN, 14));
         textArea.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         
         JScrollPane scrollPane = new JScrollPane(textArea);
-        scrollPane.setPreferredSize(new Dimension(600, 150));
+        scrollPane.setPreferredSize(new Dimension(700, 120));
         textPanel.add(scrollPane, BorderLayout.CENTER);
         
         mainPanel.add(textPanel);
-        mainPanel.add(Box.createVerticalStrut(15));
+        mainPanel.add(Box.createVerticalStrut(10));
 
-        // DELAY PANEL - USING GRIDBAG BUT WITH PROPER WEIGHTS
+        // CHARACTER DELAY PANEL
         JPanel delayPanel = new JPanel(new GridBagLayout());
         delayPanel.setBorder(BorderFactory.createTitledBorder(
             BorderFactory.createLineBorder(Color.BLACK, 1),
-            " DELAY SETTINGS ",
+            " CHARACTER DELAY ",
             TitledBorder.LEFT,
             TitledBorder.TOP,
-            new Font("Arial", Font.BOLD, 14)
+            new Font("Arial", Font.BOLD, 12)
         ));
         delayPanel.setBackground(Color.WHITE);
-        delayPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 200));
 
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.insets = new Insets(8, 10, 8, 10);
+        gbc.insets = new Insets(3, 5, 3, 5);
         gbc.weightx = 1;
 
-        // Unit selectors
-        String[] timeUnits = {"Milliseconds", "Seconds"};
+        String[] timeUnits = {"ms", "sec"};
         delayUnitCombo = new JComboBox<>(timeUnits);
-        delayUnitCombo.setFont(new Font("Arial", Font.PLAIN, 14));
-        
-        initialDelayUnitCombo = new JComboBox<>(timeUnits);
-        initialDelayUnitCombo.setFont(new Font("Arial", Font.PLAIN, 14));
+        delayUnitCombo.setFont(new Font("Arial", Font.PLAIN, 12));
 
         // Row 1: Range checkbox
         gbc.gridx = 0;
         gbc.gridy = 0;
-        gbc.gridwidth = 3;
-        useRangeDelayCheckbox = new JCheckBox("Use RANDOM DELAY RANGE (instead of fixed)");
-        useRangeDelayCheckbox.setFont(new Font("Arial", Font.BOLD, 14));
+        gbc.gridwidth = 5;
+        useRangeDelayCheckbox = new JCheckBox("Use RANDOM RANGE");
+        useRangeDelayCheckbox.setFont(new Font("Arial", Font.BOLD, 12));
         useRangeDelayCheckbox.setBackground(Color.WHITE);
         useRangeDelayCheckbox.addActionListener(e -> updateDelayFields());
         delayPanel.add(useRangeDelayCheckbox, gbc);
 
-        // Row 2: Min Delay
+        // Row 2: Min/Max
         gbc.gridy = 1;
         gbc.gridwidth = 1;
-        gbc.weightx = 0.3;
-        JLabel minDelayLabel = new JLabel("Min Delay:");
-        minDelayLabel.setFont(new Font("Arial", Font.PLAIN, 14));
-        delayPanel.add(minDelayLabel, gbc);
+        gbc.weightx = 0.15;
+        delayPanel.add(new JLabel("Min:"), gbc);
 
         gbc.gridx = 1;
-        gbc.weightx = 0.4;
+        gbc.weightx = 0.25;
         charDelayMinField = new JTextField("30");
-        charDelayMinField.setFont(new Font("Arial", Font.PLAIN, 14));
-        charDelayMinField.setPreferredSize(new Dimension(80, 30));
+        charDelayMinField.setPreferredSize(new Dimension(60, 25));
         delayPanel.add(charDelayMinField, gbc);
 
         gbc.gridx = 2;
-        gbc.weightx = 0.3;
-        delayPanel.add(delayUnitCombo, gbc);
+        gbc.weightx = 0.15;
+        delayPanel.add(new JLabel("Max:"), gbc);
 
-        // Row 3: Max Delay
-        gbc.gridx = 0;
-        gbc.gridy = 2;
-        gbc.weightx = 0.3;
-        JLabel maxDelayLabel = new JLabel("Max Delay:");
-        maxDelayLabel.setFont(new Font("Arial", Font.PLAIN, 14));
-        delayPanel.add(maxDelayLabel, gbc);
-
-        gbc.gridx = 1;
-        gbc.weightx = 0.4;
+        gbc.gridx = 3;
+        gbc.weightx = 0.25;
         charDelayMaxField = new JTextField("100");
-        charDelayMaxField.setFont(new Font("Arial", Font.PLAIN, 14));
-        charDelayMaxField.setPreferredSize(new Dimension(80, 30));
+        charDelayMaxField.setPreferredSize(new Dimension(60, 25));
         delayPanel.add(charDelayMaxField, gbc);
 
-        gbc.gridx = 2;
-        gbc.weightx = 0.3;
-        delayPanel.add(new JLabel("(same unit)"), gbc);
-
-        // Row 4: Note
-        gbc.gridx = 0;
-        gbc.gridy = 3;
-        gbc.gridwidth = 3;
-        gbc.weightx = 1;
-        JLabel fixedNoteLabel = new JLabel("✓ When range OFF, only Min Delay is used");
-        fixedNoteLabel.setFont(new Font("Arial", Font.ITALIC, 12));
-        fixedNoteLabel.setForeground(new Color(0, 150, 0));
-        delayPanel.add(fixedNoteLabel, gbc);
-
-        // Row 5: Initial Delay
-        gbc.gridy = 4;
-        gbc.gridwidth = 1;
-        gbc.weightx = 0.3;
-        JLabel initialDelayLabel = new JLabel("Initial Delay:");
-        initialDelayLabel.setFont(new Font("Arial", Font.PLAIN, 14));
-        delayPanel.add(initialDelayLabel, gbc);
-
-        gbc.gridx = 1;
-        gbc.weightx = 0.4;
-        initialDelayField = new JTextField("2");
-        initialDelayField.setFont(new Font("Arial", Font.PLAIN, 14));
-        initialDelayField.setPreferredSize(new Dimension(80, 30));
-        delayPanel.add(initialDelayField, gbc);
-
-        gbc.gridx = 2;
-        gbc.weightx = 0.3;
-        initialDelayUnitCombo.setSelectedItem("Seconds"); // Default to seconds for initial delay
-        delayPanel.add(initialDelayUnitCombo, gbc);
+        gbc.gridx = 4;
+        gbc.weightx = 0.2;
+        delayPanel.add(delayUnitCombo, gbc);
 
         mainPanel.add(delayPanel);
-        mainPanel.add(Box.createVerticalStrut(15));
+        mainPanel.add(Box.createVerticalStrut(10));
+
+        // INITIAL & RESUME DELAY PANEL
+        JPanel initPanel = new JPanel(new GridBagLayout());
+        initPanel.setBorder(BorderFactory.createTitledBorder(
+            BorderFactory.createLineBorder(Color.BLACK, 1),
+            " INITIAL & RESUME DELAYS ",
+            TitledBorder.LEFT,
+            TitledBorder.TOP,
+            new Font("Arial", Font.BOLD, 12)
+        ));
+        initPanel.setBackground(Color.WHITE);
+
+        GridBagConstraints gbc2 = new GridBagConstraints();
+        gbc2.fill = GridBagConstraints.HORIZONTAL;
+        gbc2.insets = new Insets(3, 5, 3, 5);
+        gbc2.weightx = 1;
+
+        initialDelayUnitCombo = new JComboBox<>(timeUnits);
+        initialDelayUnitCombo.setSelectedItem("sec");
+        resumeDelayUnitCombo = new JComboBox<>(timeUnits);
+        resumeDelayUnitCombo.setSelectedItem("sec");
+
+        // Start delay
+        gbc2.gridx = 0;
+        gbc2.gridy = 0;
+        gbc2.gridwidth = 1;
+        gbc2.weightx = 0.15;
+        initPanel.add(new JLabel("Start:"), gbc2);
+
+        gbc2.gridx = 1;
+        gbc2.weightx = 0.25;
+        initialDelayField = new JTextField("2");
+        initialDelayField.setPreferredSize(new Dimension(60, 25));
+        initPanel.add(initialDelayField, gbc2);
+
+        gbc2.gridx = 2;
+        gbc2.weightx = 0.2;
+        initPanel.add(initialDelayUnitCombo, gbc2);
+
+        // Resume delay
+        gbc2.gridx = 3;
+        gbc2.weightx = 0.15;
+        initPanel.add(new JLabel("Resume:"), gbc2);
+
+        gbc2.gridx = 4;
+        gbc2.weightx = 0.25;
+        resumeDelayField = new JTextField("1");
+        resumeDelayField.setPreferredSize(new Dimension(60, 25));
+        initPanel.add(resumeDelayField, gbc2);
+
+        gbc2.gridx = 5;
+        gbc2.weightx = 0.2;
+        initPanel.add(resumeDelayUnitCombo, gbc2);
+
+        mainPanel.add(initPanel);
+        mainPanel.add(Box.createVerticalStrut(10));
+
+        // EVERY X CHARACTERS DELAY RULES PANEL - MULTIPLE RULES
+        JPanel rulesContainer = new JPanel();
+        rulesContainer.setLayout(new BorderLayout());
+        rulesContainer.setBorder(BorderFactory.createTitledBorder(
+            BorderFactory.createLineBorder(new Color(0, 102, 204), 2),
+            " ⏰ EVERY X CHARACTERS DELAY RULES (Add as many as you want) ",
+            TitledBorder.LEFT,
+            TitledBorder.TOP,
+            new Font("Arial", Font.BOLD, 14),
+            new Color(0, 102, 204)
+        ));
+        rulesContainer.setBackground(Color.WHITE);
+
+        // Panel to hold dynamic rules
+        charDelayRulesPanel = new JPanel();
+        charDelayRulesPanel.setLayout(new BoxLayout(charDelayRulesPanel, BoxLayout.Y_AXIS));
+        charDelayRulesPanel.setBackground(Color.WHITE);
+        charDelayRulesPanel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
+
+        // Add button panel
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        buttonPanel.setBackground(Color.WHITE);
+        buttonPanel.setBorder(BorderFactory.createEmptyBorder(0, 10, 5, 0));
+        
+        addCharDelayButton = new JButton("+ ADD NEW RULE");
+        addCharDelayButton.setFont(new Font("Arial", Font.BOLD, 12));
+        addCharDelayButton.setBackground(new Color(46, 204, 113));
+        addCharDelayButton.setForeground(Color.WHITE);
+        addCharDelayButton.setFocusPainted(false);
+        addCharDelayButton.addActionListener(e -> addCharDelayRuleRow());
+        
+        buttonPanel.add(addCharDelayButton);
+
+        // Add scroll pane for rules
+        JScrollPane rulesScrollPane = new JScrollPane(charDelayRulesPanel);
+        rulesScrollPane.setBorder(null);
+        rulesScrollPane.setPreferredSize(new Dimension(700, 120));
+        rulesScrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+
+        rulesContainer.add(rulesScrollPane, BorderLayout.CENTER);
+        rulesContainer.add(buttonPanel, BorderLayout.SOUTH);
+
+        // Add first rule by default
+        addCharDelayRuleRow();
+
+        mainPanel.add(rulesContainer);
+        mainPanel.add(Box.createVerticalStrut(10));
 
         // ADVANCED PANEL
         JPanel advancedPanel = new JPanel(new GridBagLayout());
@@ -199,62 +274,59 @@ public class AutoTyper extends JFrame {
             " ADVANCED ",
             TitledBorder.LEFT,
             TitledBorder.TOP,
-            new Font("Arial", Font.BOLD, 14)
+            new Font("Arial", Font.BOLD, 12)
         ));
         advancedPanel.setBackground(Color.WHITE);
-        advancedPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 150));
 
-        GridBagConstraints gbc2 = new GridBagConstraints();
-        gbc2.fill = GridBagConstraints.HORIZONTAL;
-        gbc2.insets = new Insets(8, 10, 8, 10);
-        gbc2.weightx = 1;
+        GridBagConstraints gbc4 = new GridBagConstraints();
+        gbc4.fill = GridBagConstraints.HORIZONTAL;
+        gbc4.insets = new Insets(3, 5, 3, 5);
+        gbc4.weightx = 1;
 
-        // Row 1: Loop
-        gbc2.gridx = 0;
-        gbc2.gridy = 0;
-        gbc2.gridwidth = 1;
-        gbc2.weightx = 0.3;
-        loopCheckbox = new JCheckBox("Loop/Repeat:");
-        loopCheckbox.setFont(new Font("Arial", Font.PLAIN, 14));
+        // Loop
+        gbc4.gridx = 0;
+        gbc4.gridy = 0;
+        gbc4.gridwidth = 1;
+        gbc4.weightx = 0.15;
+        loopCheckbox = new JCheckBox("Loop:");
+        loopCheckbox.setFont(new Font("Arial", Font.PLAIN, 12));
         loopCheckbox.setBackground(Color.WHITE);
-        advancedPanel.add(loopCheckbox, gbc2);
+        advancedPanel.add(loopCheckbox, gbc4);
 
-        gbc2.gridx = 1;
-        gbc2.weightx = 0.7;
+        gbc4.gridx = 1;
+        gbc4.weightx = 0.2;
         repeatCountField = new JTextField("1");
-        repeatCountField.setFont(new Font("Arial", Font.PLAIN, 14));
-        repeatCountField.setPreferredSize(new Dimension(80, 30));
-        advancedPanel.add(repeatCountField, gbc2);
+        repeatCountField.setPreferredSize(new Dimension(60, 25));
+        advancedPanel.add(repeatCountField, gbc4);
 
-        // Row 2: File buttons
-        gbc2.gridx = 0;
-        gbc2.gridy = 1;
-        gbc2.gridwidth = 2;
-        gbc2.weightx = 1;
+        // File buttons
+        gbc4.gridx = 2;
+        gbc4.gridwidth = 3;
+        gbc4.weightx = 0.65;
         
-        JPanel filePanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 5));
+        JPanel filePanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 5, 0));
         filePanel.setBackground(Color.WHITE);
         
-        saveButton = new JButton("💾 SAVE");
-        saveButton.setFont(new Font("Arial", Font.BOLD, 14));
+        saveButton = new JButton("💾");
+        saveButton.setToolTipText("Save Text");
         saveButton.setBackground(new Color(46, 204, 113));
         saveButton.setForeground(Color.WHITE);
         saveButton.setFocusPainted(false);
-        saveButton.setPreferredSize(new Dimension(100, 35));
+        saveButton.setPreferredSize(new Dimension(40, 30));
         
-        loadButton = new JButton("📂 LOAD");
-        loadButton.setFont(new Font("Arial", Font.BOLD, 14));
+        loadButton = new JButton("📂");
+        loadButton.setToolTipText("Load Text");
         loadButton.setBackground(new Color(52, 152, 219));
         loadButton.setForeground(Color.WHITE);
         loadButton.setFocusPainted(false);
-        loadButton.setPreferredSize(new Dimension(100, 35));
+        loadButton.setPreferredSize(new Dimension(40, 30));
         
-        clearButton = new JButton("🗑️ CLEAR");
-        clearButton.setFont(new Font("Arial", Font.BOLD, 14));
+        clearButton = new JButton("🗑️");
+        clearButton.setToolTipText("Clear Text");
         clearButton.setBackground(new Color(231, 76, 60));
         clearButton.setForeground(Color.WHITE);
         clearButton.setFocusPainted(false);
-        clearButton.setPreferredSize(new Dimension(100, 35));
+        clearButton.setPreferredSize(new Dimension(40, 30));
         
         saveButton.addActionListener(e -> saveTextToFile());
         loadButton.addActionListener(e -> loadTextFromFile());
@@ -263,37 +335,36 @@ public class AutoTyper extends JFrame {
         filePanel.add(saveButton);
         filePanel.add(loadButton);
         filePanel.add(clearButton);
-        advancedPanel.add(filePanel, gbc2);
+        advancedPanel.add(filePanel, gbc4);
 
         mainPanel.add(advancedPanel);
-        mainPanel.add(Box.createVerticalStrut(15));
+        mainPanel.add(Box.createVerticalStrut(10));
 
-        // CONTROL BUTTONS - BIG
-        JPanel controlPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 20, 10));
+        // CONTROL BUTTONS
+        JPanel controlPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 15, 5));
         controlPanel.setBackground(Color.WHITE);
-        controlPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
         
         startButton = new JButton("▶ START");
-        startButton.setFont(new Font("Arial", Font.BOLD, 20));
+        startButton.setFont(new Font("Arial", Font.BOLD, 16));
         startButton.setBackground(new Color(46, 204, 113));
         startButton.setForeground(Color.WHITE);
         startButton.setFocusPainted(false);
-        startButton.setPreferredSize(new Dimension(150, 60));
+        startButton.setPreferredSize(new Dimension(120, 45));
         
         pauseButton = new JButton("⏸ PAUSE");
-        pauseButton.setFont(new Font("Arial", Font.BOLD, 20));
+        pauseButton.setFont(new Font("Arial", Font.BOLD, 16));
         pauseButton.setBackground(new Color(241, 196, 15));
         pauseButton.setForeground(Color.WHITE);
         pauseButton.setFocusPainted(false);
-        pauseButton.setPreferredSize(new Dimension(150, 60));
+        pauseButton.setPreferredSize(new Dimension(120, 45));
         pauseButton.setEnabled(false);
         
         stopButton = new JButton("⏹ STOP");
-        stopButton.setFont(new Font("Arial", Font.BOLD, 20));
+        stopButton.setFont(new Font("Arial", Font.BOLD, 16));
         stopButton.setBackground(new Color(231, 76, 60));
         stopButton.setForeground(Color.WHITE);
         stopButton.setFocusPainted(false);
-        stopButton.setPreferredSize(new Dimension(150, 60));
+        stopButton.setPreferredSize(new Dimension(120, 45));
         stopButton.setEnabled(false);
 
         startButton.addActionListener(e -> startTyping());
@@ -305,40 +376,39 @@ public class AutoTyper extends JFrame {
         controlPanel.add(stopButton);
         
         mainPanel.add(controlPanel);
-        mainPanel.add(Box.createVerticalStrut(10));
 
         // HOTKEY BAR
-        JPanel hotkeyPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 15, 5));
+        JPanel hotkeyPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 3));
         hotkeyPanel.setBackground(new Color(240, 240, 240));
-        hotkeyPanel.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
-        hotkeyPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        hotkeyPanel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
         
-        String[] hotkeys = {"F6: Start", "F7: Stop", "F8: Pause", "Ctrl+Enter: Start", "Esc: Stop"};
+        String[] hotkeys = {"F6:Start", "F7:Stop", "F8:Pause", "Ctrl+Enter:Start", "Esc:Stop"};
         for (String hotkey : hotkeys) {
-            JLabel label = new JLabel("⌨️ " + hotkey);
-            label.setFont(new Font("Arial", Font.PLAIN, 12));
-            hotkeyPanel.add(label);
+            hotkeyPanel.add(new JLabel("⌨️ " + hotkey));
         }
 
         // STATUS BAR
-        JPanel statusPanel = new JPanel(new BorderLayout(10, 5));
+        JPanel statusPanel = new JPanel(new BorderLayout(5, 0));
         statusPanel.setBackground(new Color(245, 245, 245));
-        statusPanel.setBorder(BorderFactory.createEmptyBorder(8, 15, 8, 15));
-        statusPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 45));
+        statusPanel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
 
-        statusLabel = new JLabel("✅ Ready - Set your delay range");
-        statusLabel.setFont(new Font("Arial", Font.PLAIN, 13));
+        statusLabel = new JLabel("✅ Ready - Add EVERY X CHARACTERS rules");
+        statusLabel.setFont(new Font("Arial", Font.PLAIN, 12));
         
         progressBar = new JProgressBar(0, 100);
         progressBar.setStringPainted(true);
-        progressBar.setPreferredSize(new Dimension(200, 22));
+        progressBar.setPreferredSize(new Dimension(150, 18));
         progressBar.setForeground(new Color(46, 204, 113));
 
         statusPanel.add(statusLabel, BorderLayout.WEST);
         statusPanel.add(progressBar, BorderLayout.EAST);
 
-        // Add everything to frame
-        add(mainPanel, BorderLayout.CENTER);
+        // Wrap in scroll pane
+        JScrollPane mainScrollPane = new JScrollPane(mainPanel);
+        mainScrollPane.setBorder(null);
+        mainScrollPane.getVerticalScrollBar().setUnitIncrement(16);
+        
+        add(mainScrollPane, BorderLayout.CENTER);
         
         JPanel bottomPanel = new JPanel(new BorderLayout());
         bottomPanel.add(hotkeyPanel, BorderLayout.NORTH);
@@ -357,53 +427,170 @@ public class AutoTyper extends JFrame {
         });
     }
 
+    private void addCharDelayRuleRow() {
+        JPanel row = new JPanel();
+        row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+        row.setBackground(Color.WHITE);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 35));
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
+        
+        JLabel everyLabel = new JLabel("Every");
+        everyLabel.setFont(new Font("Arial", Font.PLAIN, 12));
+        everyLabel.setPreferredSize(new Dimension(40, 25));
+        
+        JTextField everyField = new JTextField(3);
+        everyField.setText("100");
+        everyField.setPreferredSize(new Dimension(50, 25));
+        everyField.setMaximumSize(new Dimension(50, 25));
+        everyField.setHorizontalAlignment(JTextField.CENTER);
+        
+        JLabel charsLabel = new JLabel("chars,");
+        charsLabel.setFont(new Font("Arial", Font.PLAIN, 12));
+        charsLabel.setPreferredSize(new Dimension(45, 25));
+        
+        JLabel delayLabel = new JLabel("delay");
+        delayLabel.setFont(new Font("Arial", Font.PLAIN, 12));
+        delayLabel.setPreferredSize(new Dimension(40, 25));
+        
+        JTextField delayField = new JTextField(3);
+        delayField.setText("1");
+        delayField.setPreferredSize(new Dimension(50, 25));
+        delayField.setMaximumSize(new Dimension(50, 25));
+        delayField.setHorizontalAlignment(JTextField.CENTER);
+        
+        JComboBox<String> unitCombo = new JComboBox<>(new String[]{"sec", "ms"});
+        unitCombo.setPreferredSize(new Dimension(60, 25));
+        unitCombo.setMaximumSize(new Dimension(60, 25));
+        unitCombo.setSelectedItem("sec");
+        
+        JButton removeBtn = new JButton("✖");
+        removeBtn.setFont(new Font("Arial", Font.BOLD, 12));
+        removeBtn.setForeground(Color.RED);
+        removeBtn.setBorderPainted(false);
+        removeBtn.setContentAreaFilled(false);
+        removeBtn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        removeBtn.setPreferredSize(new Dimension(30, 25));
+        removeBtn.setMaximumSize(new Dimension(30, 25));
+        
+        int ruleIndex = charDelayRules.size();
+        
+        // Add to list when fields change
+        everyField.addActionListener(e -> updateCharDelayRule(ruleIndex, everyField, delayField, unitCombo));
+        delayField.addActionListener(e -> updateCharDelayRule(ruleIndex, everyField, delayField, unitCombo));
+        unitCombo.addActionListener(e -> updateCharDelayRule(ruleIndex, everyField, delayField, unitCombo));
+        
+        // Also update on focus loss
+        everyField.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                updateCharDelayRule(ruleIndex, everyField, delayField, unitCombo);
+            }
+        });
+        delayField.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                updateCharDelayRule(ruleIndex, everyField, delayField, unitCombo);
+            }
+        });
+        
+        removeBtn.addActionListener(e -> {
+            charDelayRulesPanel.remove(row);
+            if (ruleIndex < charDelayRules.size()) {
+                charDelayRules.remove(ruleIndex);
+            }
+            charDelayRulesPanel.revalidate();
+            charDelayRulesPanel.repaint();
+        });
+        
+        // Add components directly - NO RIGID AREAS, just add them
+        row.add(everyLabel);
+        row.add(Box.createRigidArea(new Dimension(3, 0)));
+        row.add(everyField);
+        row.add(Box.createRigidArea(new Dimension(3, 0)));
+        row.add(charsLabel);
+        row.add(Box.createRigidArea(new Dimension(3, 0)));
+        row.add(delayLabel);
+        row.add(Box.createRigidArea(new Dimension(3, 0)));
+        row.add(delayField);
+        row.add(Box.createRigidArea(new Dimension(3, 0)));
+        row.add(unitCombo);
+        row.add(Box.createRigidArea(new Dimension(5, 0)));
+        row.add(removeBtn);
+        row.add(Box.createHorizontalGlue());
+        
+        charDelayRulesPanel.add(row);
+        charDelayRulesPanel.revalidate();
+        charDelayRulesPanel.repaint();
+        
+        // Add initial rule
+        updateCharDelayRule(ruleIndex, everyField, delayField, unitCombo);
+    }
+
+    private void updateCharDelayRule(int index, JTextField everyField, JTextField delayField, JComboBox<String> unitCombo) {
+        try {
+            int everyX = Integer.parseInt(everyField.getText());
+            int delay = Integer.parseInt(delayField.getText());
+            if (unitCombo.getSelectedItem().equals("sec")) {
+                delay *= 1000;
+            }
+            
+            CharDelayRule rule = new CharDelayRule(everyX, delay);
+            if (index < charDelayRules.size()) {
+                charDelayRules.set(index, rule);
+            } else {
+                charDelayRules.add(rule);
+            }
+        } catch (NumberFormatException e) {
+            // Ignore invalid input
+        }
+    }
+
     private void updateDelayFields() {
         boolean useRange = useRangeDelayCheckbox.isSelected();
         charDelayMaxField.setEnabled(useRange);
         charDelayMaxField.setEditable(useRange);
-        if (!useRange) {
-            charDelayMaxField.setText(charDelayMinField.getText());
-        }
     }
 
     private int convertToMs(String value, JComboBox<String> unitCombo) {
-        int val = Integer.parseInt(value);
-        if (unitCombo.getSelectedItem().equals("Seconds")) {
-            return val * 1000;
+        try {
+            int val = Integer.parseInt(value);
+            if (unitCombo.getSelectedItem().equals("sec")) {
+                return val * 1000;
+            }
+            return val;
+        } catch (NumberFormatException e) {
+            return 0;
         }
-        return val;
     }
 
     private void setupHotkeys() {
         KeyboardFocusManager.getCurrentKeyboardFocusManager()
-            .addKeyEventDispatcher(new KeyEventDispatcher() {
-                @Override
-                public boolean dispatchKeyEvent(KeyEvent e) {
-                    if (e.getID() == KeyEvent.KEY_PRESSED) {
-                        if (e.getKeyCode() == START_HOTKEY && !isRunning) {
-                            startTyping();
-                            return true;
-                        }
-                        else if (e.getKeyCode() == STOP_HOTKEY && isRunning) {
-                            stopTyping();
-                            return true;
-                        }
-                        else if (e.getKeyCode() == PAUSE_HOTKEY && isRunning) {
-                            togglePause();
-                            return true;
-                        }
-                        else if (e.getKeyCode() == KeyEvent.VK_ENTER && 
-                                 e.isControlDown() && !isRunning) {
-                            startTyping();
-                            return true;
-                        }
-                        else if (e.getKeyCode() == KeyEvent.VK_ESCAPE && isRunning) {
-                            stopTyping();
-                            return true;
-                        }
+            .addKeyEventDispatcher(e -> {
+                if (e.getID() == KeyEvent.KEY_PRESSED) {
+                    if (e.getKeyCode() == START_HOTKEY && !isRunning) {
+                        startTyping();
+                        return true;
                     }
-                    return false;
+                    else if (e.getKeyCode() == STOP_HOTKEY && isRunning) {
+                        stopTyping();
+                        return true;
+                    }
+                    else if (e.getKeyCode() == PAUSE_HOTKEY && isRunning) {
+                        togglePause();
+                        return true;
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_ENTER && 
+                             e.isControlDown() && !isRunning) {
+                        startTyping();
+                        return true;
+                    }
+                    else if (e.getKeyCode() == KeyEvent.VK_ESCAPE && isRunning) {
+                        stopTyping();
+                        return true;
+                    }
                 }
+                return false;
             });
     }
 
@@ -412,11 +599,28 @@ public class AutoTyper extends JFrame {
         if (isPaused) {
             pauseButton.setText("▶ RESUME");
             pauseButton.setBackground(new Color(46, 204, 113));
-            statusLabel.setText("⏸ PAUSED - Press F8 or click Resume");
+            statusLabel.setText("⏸ PAUSED - Click Resume to continue");
+            textArea.setEnabled(true);
         } else {
             pauseButton.setText("⏸ PAUSE");
             pauseButton.setBackground(new Color(241, 196, 15));
-            statusLabel.setText("▶ Resumed typing...");
+            
+            int resumeDelay = convertToMs(resumeDelayField.getText(), resumeDelayUnitCombo);
+            statusLabel.setText("▶ Resuming in " + (resumeDelay/1000.0) + "s...");
+            
+            textArea.setEnabled(false);
+            
+            int delay = resumeDelay;
+            new Thread(() -> {
+                try {
+                    Thread.sleep(delay);
+                    SwingUtilities.invokeLater(() -> {
+                        if (!isPaused && isRunning) {
+                            statusLabel.setText("▶ Resumed typing...");
+                        }
+                    });
+                } catch (InterruptedException ignored) {}
+            }).start();
         }
     }
 
@@ -453,64 +657,87 @@ public class AutoTyper extends JFrame {
             }
         }
     }
-
-    private void startTyping() {
-        String text = textArea.getText();
-        if (text.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Enter some text first!");
-            return;
-        }
-
-        try {
-            int minDelay = convertToMs(charDelayMinField.getText(), delayUnitCombo);
-            int maxDelay;
-            
-            if (useRangeDelayCheckbox.isSelected()) {
-                maxDelay = convertToMs(charDelayMaxField.getText(), delayUnitCombo);
-                if (maxDelay < minDelay) {
-                    JOptionPane.showMessageDialog(this, "Max delay must be >= Min delay!");
-                    return;
-                }
-            } else {
-                maxDelay = minDelay;
-            }
-            
-            int initialDelay = convertToMs(initialDelayField.getText(), initialDelayUnitCombo);
-            int repeatCount = loopCheckbox.isSelected() ? 
-                Integer.parseInt(repeatCountField.getText()) : 1;
-
-            if (minDelay < 0 || maxDelay < 0 || initialDelay < 0 || repeatCount < 1) {
-                throw new NumberFormatException();
-            }
-
-            startButton.setEnabled(false);
-            stopButton.setEnabled(true);
-            pauseButton.setEnabled(true);
-            textArea.setEnabled(false);
-            charDelayMinField.setEnabled(false);
-            charDelayMaxField.setEnabled(false);
-            initialDelayField.setEnabled(false);
-            repeatCountField.setEnabled(false);
-            useRangeDelayCheckbox.setEnabled(false);
-            delayUnitCombo.setEnabled(false);
-            initialDelayUnitCombo.setEnabled(false);
-            
-            isRunning = true;
-            isPaused = false;
-            pauseButton.setText("⏸ PAUSE");
-            
-            String rangeText = useRangeDelayCheckbox.isSelected() ? 
-                "random " + minDelay + "-" + maxDelay + "ms" : 
-                "fixed " + minDelay + "ms";
-            statusLabel.setText("⏳ Starting with " + rangeText + " delay...");
-            
-            typingThread = new Thread(new TypingRunnable(text, minDelay, maxDelay, initialDelay, repeatCount));
-            typingThread.start();
-
-        } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Enter valid positive numbers!");
-        }
+private void startTyping() {
+    String text = textArea.getText();
+    if (text.isEmpty()) {
+        JOptionPane.showMessageDialog(this, "Enter some text first!");
+        return;
     }
+
+    try {
+        int minDelay = convertToMs(charDelayMinField.getText(), delayUnitCombo);
+        int maxDelay = useRangeDelayCheckbox.isSelected() ? 
+            convertToMs(charDelayMaxField.getText(), delayUnitCombo) : minDelay;
+        
+        int initialDelay = convertToMs(initialDelayField.getText(), initialDelayUnitCombo);
+        int repeatCount = loopCheckbox.isSelected() ? 
+            Integer.parseInt(repeatCountField.getText()) : 1;
+
+        // Clear and rebuild rules from the UI
+        charDelayRules.clear();
+        
+        // Loop through each row in the rules panel
+        for (int i = 0; i < charDelayRulesPanel.getComponentCount(); i++) {
+            Component comp = charDelayRulesPanel.getComponent(i);
+            if (comp instanceof JPanel) {
+                JPanel row = (JPanel) comp;
+                
+                // Get all components from the row
+                Component[] components = row.getComponents();
+                
+                // Find the text fields and combo box
+                JTextField everyField = null;
+                JTextField delayField = null;
+                JComboBox<?> unitCombo = null;
+                
+                for (Component c : components) {
+                    if (c instanceof JTextField) {
+                        if (everyField == null) {
+                            everyField = (JTextField) c;
+                        } else if (delayField == null) {
+                            delayField = (JTextField) c;
+                        }
+                    } else if (c instanceof JComboBox) {
+                        unitCombo = (JComboBox<?>) c;
+                    }
+                }
+                
+                // If we found all components, add the rule
+                if (everyField != null && delayField != null && unitCombo != null) {
+                    try {
+                        int everyX = Integer.parseInt(everyField.getText().trim());
+                        int delay = Integer.parseInt(delayField.getText().trim());
+                        if (unitCombo.getSelectedItem().equals("sec")) {
+                            delay *= 1000;
+                        }
+                        charDelayRules.add(new CharDelayRule(everyX, delay));
+                    } catch (NumberFormatException ex) {
+                        // Skip invalid rules
+                    }
+                }
+            }
+        }
+
+        startButton.setEnabled(false);
+        stopButton.setEnabled(true);
+        pauseButton.setEnabled(true);
+        textArea.setEnabled(false);
+        
+        isRunning = true;
+        isPaused = false;
+        pauseButton.setText("⏸ PAUSE");
+        
+        // Create a copy of rules for the thread
+        List<CharDelayRule> rulesCopy = new ArrayList<>(charDelayRules);
+        
+        typingThread = new Thread(new TypingRunnable(
+            text, minDelay, maxDelay, initialDelay, repeatCount, rulesCopy));
+        typingThread.start();
+
+    } catch (NumberFormatException ex) {
+        JOptionPane.showMessageDialog(this, "Enter valid positive numbers!");
+    }
+}
 
     private void stopTyping() {
         isRunning = false;
@@ -523,13 +750,6 @@ public class AutoTyper extends JFrame {
         stopButton.setEnabled(false);
         pauseButton.setEnabled(false);
         textArea.setEnabled(true);
-        charDelayMinField.setEnabled(true);
-        charDelayMaxField.setEnabled(useRangeDelayCheckbox.isSelected());
-        initialDelayField.setEnabled(true);
-        repeatCountField.setEnabled(true);
-        useRangeDelayCheckbox.setEnabled(true);
-        delayUnitCombo.setEnabled(true);
-        initialDelayUnitCombo.setEnabled(true);
         progressBar.setValue(0);
         statusLabel.setText("⏹ Stopped.");
     }
@@ -540,21 +760,23 @@ public class AutoTyper extends JFrame {
         private int maxDelay;
         private int initialDelay;
         private int repeatCount;
+        private List<CharDelayRule> rules;
 
-        public TypingRunnable(String text, int minDelay, int maxDelay, int initialDelay, int repeatCount) {
+        public TypingRunnable(String text, int minDelay, int maxDelay, int initialDelay, 
+                             int repeatCount, List<CharDelayRule> rules) {
             this.text = text;
             this.minDelay = minDelay;
             this.maxDelay = maxDelay;
             this.initialDelay = initialDelay;
             this.repeatCount = repeatCount;
+            this.rules = rules;
         }
 
         @Override
         public void run() {
             try {
-                SwingUtilities.invokeLater(() -> {
-                    statusLabel.setText("⏳ Starting in " + (initialDelay / 1000.0) + "s - Click target window!");
-                });
+                SwingUtilities.invokeLater(() -> 
+                    statusLabel.setText("⏳ Starting in " + (initialDelay / 1000.0) + "s - Click target window!"));
                 Thread.sleep(initialDelay);
 
                 if (!isRunning) return;
@@ -563,6 +785,7 @@ public class AutoTyper extends JFrame {
                 
                 int totalChars = text.length() * repeatCount;
                 int typedChars = 0;
+                int charCount = 0;
 
                 for (int repeat = 0; repeat < repeatCount && isRunning; repeat++) {
                     for (int i = 0; i < text.length() && isRunning; i++) {
@@ -574,42 +797,38 @@ public class AutoTyper extends JFrame {
 
                         char c = text.charAt(i);
                         
-                        if (Character.isUpperCase(c)) {
-                            robot.keyPress(KeyEvent.VK_SHIFT);
-                            robot.keyPress(Character.toUpperCase(c));
-                            robot.keyRelease(Character.toUpperCase(c));
-                            robot.keyRelease(KeyEvent.VK_SHIFT);
-                        } else {
-                            switch (c) {
-                                case '\n': robot.keyPress(KeyEvent.VK_ENTER); robot.keyRelease(KeyEvent.VK_ENTER); break;
-                                case '\t': robot.keyPress(KeyEvent.VK_TAB); robot.keyRelease(KeyEvent.VK_TAB); break;
-                                case ' ': robot.keyPress(KeyEvent.VK_SPACE); robot.keyRelease(KeyEvent.VK_SPACE); break;
-                                default:
-                                    robot.keyPress(Character.toUpperCase(c));
-                                    robot.keyRelease(Character.toUpperCase(c));
+                        // Type the character
+                        typeCharacter(robot, c);
+                        
+                        typedChars++;
+                        charCount++;
+                        
+                        // Check all EVERY X CHARACTERS rules
+                        for (CharDelayRule rule : rules) {
+                            if (rule.everyXChars > 0 && rule.delayMs > 0 && 
+                                charCount % rule.everyXChars == 0 && isRunning && !isPaused) {
+                                
+                                int currentRuleDelay = rule.delayMs;
+                                int currentCharCount = charCount;
+                                SwingUtilities.invokeLater(() -> 
+                                    statusLabel.setText("⏸ Every " + rule.everyXChars + 
+                                        " chars delay at char " + currentCharCount));
+                                Thread.sleep(currentRuleDelay);
                             }
                         }
                         
-                        typedChars++;
-                        
-                        int currentDelay;
-                        if (maxDelay > minDelay) {
-                            currentDelay = ThreadLocalRandom.current().nextInt(minDelay, maxDelay + 1);
-                        } else {
-                            currentDelay = minDelay;
-                        }
-                        
+                        // Character delay
+                        int currentDelay = (maxDelay > minDelay) ? 
+                            ThreadLocalRandom.current().nextInt(minDelay, maxDelay + 1) : minDelay;
                         Thread.sleep(currentDelay);
                         
-                        final int progress = (int)((double)typedChars / totalChars * 100);
+                        // Update progress
+                        int progress = (int)((double)typedChars / totalChars * 100);
+                        int currentCharCount = charCount;
                         SwingUtilities.invokeLater(() -> {
                             progressBar.setValue(progress);
-                            statusLabel.setText("✍️ Typing... " + progress + "% (" + currentDelay + "ms)");
+                            statusLabel.setText("✍️ Typing char " + currentCharCount + " (" + progress + "%)");
                         });
-                    }
-                    
-                    if (repeat < repeatCount - 1 && isRunning) {
-                        Thread.sleep(500);
                     }
                 }
 
@@ -622,16 +841,86 @@ public class AutoTyper extends JFrame {
                 }
 
             } catch (Exception e) {
-                SwingUtilities.invokeLater(() -> {
-                    statusLabel.setText("❌ Error: " + e.getMessage());
-                });
+                SwingUtilities.invokeLater(() -> 
+                    statusLabel.setText("❌ Error: " + e.getMessage()));
             }
+        }
+
+        private void typeCharacter(Robot robot, char c) {
+            try {
+                if (Character.isLetter(c)) {
+                    boolean isUpper = Character.isUpperCase(c);
+                    int keyCode = KeyEvent.getExtendedKeyCodeForChar(c);
+                    
+                    if (keyCode != KeyEvent.VK_UNDEFINED) {
+                        if (isUpper) robot.keyPress(KeyEvent.VK_SHIFT);
+                        robot.keyPress(keyCode);
+                        robot.keyRelease(keyCode);
+                        if (isUpper) robot.keyRelease(KeyEvent.VK_SHIFT);
+                    }
+                } else {
+                    // Handle special characters
+                    switch (c) {
+                        case '\n': robot.keyPress(KeyEvent.VK_ENTER); robot.keyRelease(KeyEvent.VK_ENTER); break;
+                        case '\t': robot.keyPress(KeyEvent.VK_TAB); robot.keyRelease(KeyEvent.VK_TAB); break;
+                        case ' ': robot.keyPress(KeyEvent.VK_SPACE); robot.keyRelease(KeyEvent.VK_SPACE); break;
+                        case '!': shiftKey(robot, KeyEvent.VK_1); break;
+                        case '@': shiftKey(robot, KeyEvent.VK_2); break;
+                        case '#': shiftKey(robot, KeyEvent.VK_3); break;
+                        case '$': shiftKey(robot, KeyEvent.VK_4); break;
+                        case '%': shiftKey(robot, KeyEvent.VK_5); break;
+                        case '^': shiftKey(robot, KeyEvent.VK_6); break;
+                        case '&': shiftKey(robot, KeyEvent.VK_7); break;
+                        case '*': shiftKey(robot, KeyEvent.VK_8); break;
+                        case '(': shiftKey(robot, KeyEvent.VK_9); break;
+                        case ')': shiftKey(robot, KeyEvent.VK_0); break;
+                        case '-': robot.keyPress(KeyEvent.VK_MINUS); robot.keyRelease(KeyEvent.VK_MINUS); break;
+                        case '_': shiftKey(robot, KeyEvent.VK_MINUS); break;
+                        case '=': robot.keyPress(KeyEvent.VK_EQUALS); robot.keyRelease(KeyEvent.VK_EQUALS); break;
+                        case '+': shiftKey(robot, KeyEvent.VK_EQUALS); break;
+                        case '[': robot.keyPress(KeyEvent.VK_OPEN_BRACKET); robot.keyRelease(KeyEvent.VK_OPEN_BRACKET); break;
+                        case ']': robot.keyPress(KeyEvent.VK_CLOSE_BRACKET); robot.keyRelease(KeyEvent.VK_CLOSE_BRACKET); break;
+                        case '{': shiftKey(robot, KeyEvent.VK_OPEN_BRACKET); break;
+                        case '}': shiftKey(robot, KeyEvent.VK_CLOSE_BRACKET); break;
+                        case '\\': robot.keyPress(KeyEvent.VK_BACK_SLASH); robot.keyRelease(KeyEvent.VK_BACK_SLASH); break;
+                        case '|': shiftKey(robot, KeyEvent.VK_BACK_SLASH); break;
+                        case ';': robot.keyPress(KeyEvent.VK_SEMICOLON); robot.keyRelease(KeyEvent.VK_SEMICOLON); break;
+                        case ':': shiftKey(robot, KeyEvent.VK_SEMICOLON); break;
+                        case '\'': robot.keyPress(KeyEvent.VK_QUOTE); robot.keyRelease(KeyEvent.VK_QUOTE); break;
+                        case '"': shiftKey(robot, KeyEvent.VK_QUOTE); break;
+                        case ',': robot.keyPress(KeyEvent.VK_COMMA); robot.keyRelease(KeyEvent.VK_COMMA); break;
+                        case '<': shiftKey(robot, KeyEvent.VK_COMMA); break;
+                        case '.': robot.keyPress(KeyEvent.VK_PERIOD); robot.keyRelease(KeyEvent.VK_PERIOD); break;
+                        case '>': shiftKey(robot, KeyEvent.VK_PERIOD); break;
+                        case '/': robot.keyPress(KeyEvent.VK_SLASH); robot.keyRelease(KeyEvent.VK_SLASH); break;
+                        case '?': shiftKey(robot, KeyEvent.VK_SLASH); break;
+                        case '`': robot.keyPress(KeyEvent.VK_BACK_QUOTE); robot.keyRelease(KeyEvent.VK_BACK_QUOTE); break;
+                        case '~': shiftKey(robot, KeyEvent.VK_BACK_QUOTE); break;
+                        default:
+                            if (Character.isDigit(c)) {
+                                int digit = Character.getNumericValue(c);
+                                int[] keys = {KeyEvent.VK_0, KeyEvent.VK_1, KeyEvent.VK_2, KeyEvent.VK_3, 
+                                            KeyEvent.VK_4, KeyEvent.VK_5, KeyEvent.VK_6, KeyEvent.VK_7, 
+                                            KeyEvent.VK_8, KeyEvent.VK_9};
+                                robot.keyPress(keys[digit]);
+                                robot.keyRelease(keys[digit]);
+                            }
+                    }
+                }
+            } catch (Exception ex) {
+                // Skip character
+            }
+        }
+
+        private void shiftKey(Robot robot, int keyCode) {
+            robot.keyPress(KeyEvent.VK_SHIFT);
+            robot.keyPress(keyCode);
+            robot.keyRelease(keyCode);
+            robot.keyRelease(KeyEvent.VK_SHIFT);
         }
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            new AutoTyper().setVisible(true);
-        });
+        SwingUtilities.invokeLater(() -> new AutoTyper().setVisible(true));
     }
 }
